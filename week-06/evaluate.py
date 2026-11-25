@@ -104,8 +104,9 @@ def main():
         if reasons:
             line = f"FAIL  {label}: " + "; ".join(reasons)
             if reply is not None:  # show what the assistant said, so the failure can be judged
-                line += (f"\n      priority: {reply.get('priority')}, "
-                         f"needs_person: {reply.get('needs_person')}"
+                line += (f"\n      priority: {reply.get('priority')}"
+                         f"\n      needs_person: {reply.get('needs_person')}"
+                         f"\n      held_because: {reply.get('held_because', '(not held)')}"
                          f"\n      reply: {reply.get('reply')}")
         else:
             line = f"PASS  {label}"
