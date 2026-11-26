@@ -1,4 +1,5 @@
-"""Run every case in test-cases.csv through the Group Assistant and check each reply in code.
+"""Run every case in test-cases.csv through the capstone Group Assistant
+(Capstone/group_assistant.py) and check each reply in code.
 
 Checks for each case (a blank column means "don't check"):
 - handed_off, full_detail, and new_content match the expect_* columns (yes/no);
@@ -9,9 +10,9 @@ Checks for each case (a blank column means "don't check"):
 
 A case with a followup runs as a two-turn conversation; the second reply is checked.
 
-Usage:
-    python evaluate.py
-    python evaluate.py --save runs/eval-1.txt
+Usage (from the repository folder):
+    python week-06/group-assistant-eval/evaluate.py
+    python week-06/group-assistant-eval/evaluate.py --save week-06/group-assistant-eval/runs/eval-3.txt
 """
 
 import argparse
@@ -21,8 +22,12 @@ from pathlib import Path
 
 import anthropic
 
-from group_assistant import HERE, GroupAssistant, load_api_key
-from library import load_library
+HERE = Path(__file__).resolve().parent
+CAPSTONE = HERE.parent.parent / "Capstone"
+sys.path.insert(0, str(CAPSTONE))  # the assistant lives in Capstone/
+
+from group_assistant import GroupAssistant, load_api_key  # noqa: E402
+from library import load_library  # noqa: E402
 
 CASES_FILE = HERE / "test-cases.csv"
 
