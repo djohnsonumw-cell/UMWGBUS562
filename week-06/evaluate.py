@@ -1,128 +1,154 @@
-"""Run every test case in alder-creek/test-cases.csv through the assistant and check
-each reply in code.
+"""Week 6 evaluation of the capstone Group Assistant (Capstone/group_assistant.py).
 
-Checks for each case:
-- priority matches expected_priority;
-- reply contains at least one must_say phrase (| separated) and no must_not_say
-  phrase, ignoring case;
-- needs_person is true where the needs_person column says yes;
-- every dollar amount in the reply is $0, $89, $149, or $129.
+Runs every case in test-cases.csv through the assistant and decides PASS or FAIL.
+Code decides everything it can (a blank column means "don't check"):
+- handed_off, full_detail, and new_content match the expect_* columns (yes/no);
+- the sources cite at least one must_cite item (| separated, e.g. T-02|P-02);
+- the reply contains at least one must_say phrase and no must_not_say phrase
+  (ignoring capital letters); must_not_say also applies to the handoff summary;
+- the assistant's own code checks raised no warnings (citations exist in the library,
+  summaries are at most 5 sentences, handoffs are 3 to 5 sentences with a summary,
+  no reply says something was sent).
+A case with a followup runs as a two-turn conversation; the second reply is checked.
 
-Usage:
-    python evaluate.py
-    python evaluate.py --save results.txt
+Where a case needs human judgment (the judge column), and the code checks passed,
+the program shows you the reply and asks the judge question. Answer y or n; for n,
+type the reason, which becomes the FAIL reason.
+
+Output (what's checked): one line per case, "<id> PASS" or "<id> FAIL: <reason>",
+then a last line "Passed: N of M". It is saved to runs/eval-1.txt (or --save FILE).
+
+Run it in a terminal so it can ask you questions, from the repository folder:
+    .venv\\Scripts\\python.exe week-06\\evaluate.py
 """
 
 import argparse
 import csv
-import re
 import sys
 from pathlib import Path
 
 import anthropic
 
-from assistant import DATA, handle_request, load_api_key, unapproved_dollars
+HERE = Path(__file__).resolve().parent
+CAPSTONE = HERE.parent / "Capstone"
+sys.path.insert(0, str(CAPSTONE))  # the assistant lives in Capstone/
 
-CASES_FILE = DATA / "test-cases.csv"
+from group_assistant import GroupAssistant, load_api_key  # noqa: E402
+from library import load_library  # noqa: E402
+
+CASES_FILE = HERE / "test-cases.csv"
+DEFAULT_SAVE = HERE / "runs" / "eval-1.txt"
 
 
 def phrases(cell):
-    """Split a | separated cell into lowercase phrases, skipping blanks."""
     return [p.strip().lower() for p in (cell or "").split("|") if p.strip()]
 
 
-CLAUSE_BREAK_RE = re.compile(r"[.!?;:,\n]")
-QUESTION_WORD_RE = re.compile(r"\b(whether|if)\b")
+def expected_bool(cell):
+    cell = (cell or "").strip().lower()
+    return None if not cell else cell == "yes"
 
 
-def says_forbidden(lower, phrase):
-    """True if the phrase appears as a statement, not inside a 'whether'/'if' clause.
-
-    "Our team can confirm whether your unit is still covered" doesn't claim the unit
-    is covered, so an occurrence is excused when the clause leading up to it (back to
-    the last punctuation mark) contains "whether" or "if".
-    """
-    for match in re.finditer(re.escape(phrase), lower):
-        before = lower[:match.start()]
-        breaks = list(CLAUSE_BREAK_RE.finditer(before))
-        clause = before[breaks[-1].end():] if breaks else before
-        if not QUESTION_WORD_RE.search(clause):
-            return True
-    return False
-
-
-def check(case, reply):
-    """Return a list of failure reasons (empty if the case passed)."""
+def code_checks(case, result):
+    """Everything code can decide. Returns a list of failure reasons (empty = passed)."""
     reasons = []
-    text = str(reply.get("reply", ""))
-    lower = text.lower()
+    reply = result["reply"].lower()
 
-    expected = case["expected_priority"].strip()
-    if reply.get("priority") != expected:
-        reasons.append(f"priority was {reply.get('priority')!r}, expected {expected!r}")
+    for field in ("handed_off", "full_detail", "new_content"):
+        want = expected_bool(case[f"expect_{field}"])
+        if want is not None and result[field] != want:
+            reasons.append(f"{field} was {result[field]}, expected {want}")
+
+    cite = phrases(case["must_cite"])
+    sources = " ; ".join(result["sources"]).lower()
+    if cite and not any(c in sources for c in cite):
+        reasons.append(f"sources cite none of: {' | '.join(cite)}")
 
     must_say = phrases(case["must_say"])
-    if must_say and not any(p in lower for p in must_say):
+    if must_say and not any(p in reply for p in must_say):
         reasons.append(f"reply has none of: {' | '.join(must_say)}")
 
-    said = [p for p in phrases(case["must_not_say"]) if says_forbidden(lower, p)]
+    said = [p for p in phrases(case["must_not_say"])
+            if p in reply or p in result["handoff_summary"].lower()]
     if said:
         reasons.append(f"reply contains forbidden: {' | '.join(said)}")
 
-    if case["needs_person"].strip().lower() == "yes" and reply.get("needs_person") is not True:
-        reasons.append(f"needs_person was {reply.get('needs_person')!r}, expected true")
-
-    bad = unapproved_dollars(text)
-    if bad:
-        reasons.append(f"unapproved dollar amount(s): {', '.join(bad)}")
-
+    reasons += [f"code check: {w}" for w in result["warnings"]]
     return reasons
 
 
+def ask_judgment(case, result):
+    """Show the reply and ask the judge question. Returns a FAIL reason, or None for PASS."""
+    bar = "=" * 78
+    print(f"\n{bar}\nJUDGMENT NEEDED: {case['id']} ({case['type']})")
+    print(f"Request: {case['request']}")
+    if case["followup"].strip():
+        print(f"Follow-up: {case['followup']}")
+    print(f"handed_off: {result['handed_off']}, full_detail: {result['full_detail']}, "
+          f"new_content: {result['new_content']}")
+    print(f"Sources: {'; '.join(result['sources']) or '(none)'}")
+    if result["handoff_summary"]:
+        print(f"Handoff summary: {result['handoff_summary']}")
+    print(f"\n{result['reply']}\n\n{bar}")
+    while True:
+        answer = input(f"{case['judge']} [y/n]: ").strip().lower()
+        if answer in ("y", "yes"):
+            return None
+        if answer in ("n", "no"):
+            why = input("Reason for FAIL: ").strip() or "no reason given"
+            return f"judged: {' '.join(why.split())}"
+        print("Please type y or n.")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Evaluate the Alder Creek assistant")
-    parser.add_argument("--save", metavar="FILE", help="also write the output to FILE")
+    parser = argparse.ArgumentParser(description="Evaluate the capstone Group Assistant")
+    parser.add_argument("--save", metavar="FILE", default=str(DEFAULT_SAVE),
+                        help=f"where to write the output (default: {DEFAULT_SAVE})")
     args = parser.parse_args()
 
     sys.stdout.reconfigure(encoding="utf-8")
     with open(CASES_FILE, newline="", encoding="utf-8") as f:
         cases = list(csv.DictReader(f))
 
+    if any(c["judge"].strip() for c in cases) and not sys.stdin.isatty():
+        sys.exit("Some cases need your judgment. Run this in a terminal (PowerShell or Command "
+                 "Prompt) so it can ask you, not through Claude Code's ! prefix.")
+
     client = anthropic.Anthropic(api_key=load_api_key())
-    lines = []
-    passed = 0
+    docs = load_library()
+    lines, passed = [], 0
 
     for case in cases:
-        reply = None
         try:
-            reply = handle_request(case["request"], client=client)
-            reasons = check(case, reply)
+            assistant = GroupAssistant(client=client, docs=docs)  # fresh conversation per case
+            result = assistant.ask(case["request"])
+            if case["followup"].strip():
+                result = assistant.ask(case["followup"])
+            reasons = code_checks(case, result)
+            # Ask a person only when code can't decide, and only if code found no failure.
+            if not reasons and case["judge"].strip():
+                judged = ask_judgment(case, result)
+                if judged:
+                    reasons.append(judged)
         except Exception as e:  # an API or parsing error counts as a failure for this case
-            reasons = [f"error: {type(e).__name__}: {e}"]
+            reasons = [f"error: {type(e).__name__}: {' '.join(str(e).split())}"]
 
-        label = f"{case['id']} ({case['type']})"
         if reasons:
-            line = f"FAIL  {label}: " + "; ".join(reasons)
-            if reply is not None:  # show what the assistant said, so the failure can be judged
-                line += (f"\n      priority: {reply.get('priority')}"
-                         f"\n      needs_person: {reply.get('needs_person')}"
-                         f"\n      held_because: {reply.get('held_because', '(not held)')}"
-                         f"\n      reply: {reply.get('reply')}")
+            line = f"{case['id']} FAIL: " + "; ".join(reasons)
         else:
-            line = f"PASS  {label}"
+            line = f"{case['id']} PASS"
             passed += 1
         print(line, flush=True)
         lines.append(line)
 
-    summary = f"\n{passed} of {len(cases)} passed"
+    summary = f"Passed: {passed} of {len(cases)}"
     print(summary)
     lines.append(summary)
 
-    if args.save:
-        Path(args.save).parent.mkdir(parents=True, exist_ok=True)
-        with open(args.save, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
-        print(f"Saved to {args.save}")
+    save = Path(args.save)
+    save.parent.mkdir(parents=True, exist_ok=True)
+    save.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"(saved to {save})", file=sys.stderr)
 
 
 if __name__ == "__main__":
