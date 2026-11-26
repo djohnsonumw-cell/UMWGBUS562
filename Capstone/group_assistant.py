@@ -11,6 +11,11 @@ Usage:
 
 Every reply is a DRAFT for a clinician to review before use.
 
+Privacy guardrail (privacy.py): before anything is sent to Claude, code blocks any request
+that includes a client/patient ID, name, or date of birth, or that is about one individual
+rather than a group. A blocked request is never sent, never added to the conversation, and
+never saved.
+
 The API key is read at run time from the ANTHROPIC_API_KEY environment variable,
 or from the key file in the folder above the repository. It is never written anywhere.
 """
@@ -26,6 +31,7 @@ from pathlib import Path
 import anthropic
 
 from library import library_item_ids, load_library
+from privacy import BLOCKED_REPLY, check_request
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -37,8 +43,9 @@ SUMMARY_SENTENCE_LIMIT = 5
 HANDOFF_SENTENCES = (3, 5)
 
 PRIVACY_NOTICE = (
-    "Privacy: do not enter client names or other identifying details. Requests are sent to\n"
-    "Anthropic's servers. Every reply is a draft for a clinician to review before use."
+    "Privacy: requests must be about a group, not one client. Requests with a client's name,\n"
+    "ID, or date of birth, or about an individual, are blocked and never sent. Requests are\n"
+    "sent to Anthropic's servers. Every reply is a draft for a clinician to review before use."
 )
 
 INSTRUCTIONS = """\
@@ -96,8 +103,12 @@ How to apply these rules
    clinician to the summary. Put a short summary they can send to the right person in
    handoff_summary. Never say that you have sent, forwarded, or shared anything, or that
    anyone has been notified. When not handing off, handoff_summary is "".
-8. Privacy. If the clinician includes a client's name or identifying details, do not repeat
-   them, and remind the clinician not to include them. Never invent participant facts,
+8. Privacy and groups only. Every request must be about a group, not one individual. Do not
+   discuss, plan for, or give advice about an individual client or patient, even without a
+   name; say you can only help with materials for a group and ask the clinician to describe
+   the group's needs instead. If a request includes a client's name, ID, date of birth, or
+   other identifying details, do not repeat them, and remind the clinician not to include
+   them. Never invent participant facts,
    quotes, attendance, symptoms, progress, or outcomes (07). Templates like G-03 are formats
    with placeholders only.
 
@@ -231,13 +242,25 @@ class GroupAssistant:
         self.docs = docs or load_library()
         self.doc_numbers = {name[:2] for name, _ in self.docs}
         self.known_ids = library_item_ids(self.docs)
+        # Words used in the library are ordinary words, not names (for the privacy check).
+        self.vocabulary = {w.lower() for _, text in self.docs for w in re.findall(r"[A-Za-z]+", text)}
         # The library is the same on every request, so cache it.
         self.system = [{"type": "text", "text": build_system_prompt(self.docs),
                         "cache_control": {"type": "ephemeral"}}]
         self.messages = []
 
     def ask(self, text):
-        """Send one clinician message; return the reply dict plus a 'warnings' list."""
+        """Send one clinician message; return the reply dict plus a 'warnings' list.
+
+        The privacy guardrail runs first: a blocked request is not sent to Claude and is not
+        added to the conversation history.
+        """
+        block_reasons = check_request(text, self.vocabulary)
+        if block_reasons:
+            return {"reply": BLOCKED_REPLY, "sources": [], "handed_off": False,
+                    "handoff_summary": "", "full_detail": False, "new_content": False,
+                    "blocked": True, "blocked_because": "; ".join(block_reasons), "warnings": []}
+
         self.messages.append({"role": "user", "content": text})
         try:
             response = self.client.beta.messages.create(
@@ -265,6 +288,7 @@ class GroupAssistant:
         self.messages.append({"role": "assistant", "content": response.content})
         text_out = "".join(b.text for b in response.content if b.type == "text")
         result = json.loads(text_out)
+        result["blocked"], result["blocked_because"] = False, ""
         result["warnings"] = check_reply(result, self.doc_numbers, self.known_ids)
         return result
 
@@ -275,6 +299,8 @@ class GroupAssistant:
 
 def format_result(result):
     lines = [result["reply"].strip()]
+    if result.get("blocked"):
+        lines.append(f"\nBLOCKED (not sent to Claude): request {result['blocked_because']}.")
     if result["new_content"]:
         lines.append("\nNOTE: This includes NEW content that is not in the approved library. "
                      "Review before use.")
@@ -295,6 +321,8 @@ def save_exchange(path, question, result):
         if new_file:
             f.write(f"# Group Assistant session, {datetime.now():%Y-%m-%d %H:%M}\n\n"
                     "_Draft for clinician review before use._\n\n")
+        if result.get("blocked"):
+            question = "[Request not saved: it was blocked for containing client information.]"
         f.write(f"## Clinician\n\n{question}\n\n## Group Assistant\n\n{format_result(result)}\n\n")
 
 

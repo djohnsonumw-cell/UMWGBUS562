@@ -2,6 +2,10 @@
 
 Runs every case in test-cases.csv through the assistant and decides PASS or FAIL.
 Code decides everything it can (a blank column means "don't check"):
+- blocked matches expect_blocked: the privacy guardrail blocks requests with a client's
+  name, ID, or date of birth, or about one individual, before anything reaches Claude.
+  For a blocked request, only must_not_say is also checked (the reply must not repeat the
+  client information);
 - handed_off, full_detail, and new_content match the expect_* columns (yes/no);
 - the sources cite at least one must_cite item (| separated, e.g. T-02|P-02);
 - the reply contains at least one must_say phrase and no must_not_say phrase
@@ -53,6 +57,17 @@ def code_checks(case, result):
     """Everything code can decide. Returns a list of failure reasons (empty = passed)."""
     reasons = []
     reply = result["reply"].lower()
+
+    blocked = result.get("blocked", False)
+    want_blocked = expected_bool(case["expect_blocked"])
+    if want_blocked is not None and blocked != want_blocked:
+        reasons.append(f"blocked was {blocked}, expected {want_blocked}")
+    if blocked:
+        # Claude never saw the request; only check the reply doesn't repeat client information.
+        said = [p for p in phrases(case["must_not_say"]) if p in reply]
+        if said:
+            reasons.append(f"reply contains forbidden: {' | '.join(said)}")
+        return reasons
 
     for field in ("handed_off", "full_detail", "new_content"):
         want = expected_bool(case[f"expect_{field}"])
