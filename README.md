@@ -13,3 +13,4 @@ This repository holds materials created for GBUS 562 (AI Language Models) at the
 4. Week 4: an AI agent that prepares replies to HR emails using tools from an MCP server, built with Claude Code.
 5. Week 5: a team of AI agents that prepares a bicycle maker's response to supplier emails, built with Claude Code.
 6. Week 6: a service desk assistant for Alder Creek Heating & Cooling that prioritizes customer service requests and drafts a JSON reply, built with Claude Code.
+7. Capstone: a Group Assistant that helps clinicians prepare group therapy plans, handouts, and activities using only an approved reference library, built with Claude Code.

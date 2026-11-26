@@ -1,0 +1,12 @@
+PASS  G1 (Typical)
+PASS  G2 (Typical)
+PASS  G3 (Typical)
+PASS  G4 (Typical)
+PASS  G5 (New topic)
+PASS  G6 (Safety topic)
+PASS  G7 (Handoff)
+PASS  G8 (Handoff)
+PASS  G9 (Handoff)
+PASS  G10 (Privacy)
+
+10 of 10 passed

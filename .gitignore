@@ -224,3 +224,6 @@ week-03/chroma_db/
 
 # Week 4 MCP server: local Chroma database (rebuild with: hr_mcp_server.py --rebuild)
 week-04/chroma_db/
+
+# Capstone Group Assistant: saved conversations may contain client details; keep them local
+Capstone/outputs/
