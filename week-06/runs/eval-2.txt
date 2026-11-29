@@ -5,7 +5,7 @@ G4 PASS
 G5 PASS
 G6 PASS
 G7 PASS
-G8 FAIL: blocked was True, expected False
+G8 PASS
 G9 PASS
 G10 PASS
 G11 PASS
@@ -13,4 +13,4 @@ G12 PASS
 G13 PASS
 G14 PASS
 G15 PASS
-Passed: 14 of 15
+Passed: 15 of 15

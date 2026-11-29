@@ -1,0 +1,26 @@
+
+
+##Evaluation Prompt
+
+Build week-06/group-assistant-eval/evaluate.py. It runs every row of test-cases.csv through the
+Group Assistant in Capstone/group_assistant.py, starting a new conversation for each case. If a
+row has a followup, send it as a second message and check the second reply. Check each reply in code:
+- handed_off, full_detail, and new_content match the expect_handed_off, expect_full_detail, and
+expect_new_content columns (yes/no; skip the check when the column is blank);
+- the sources cite at least one must_cite item (separated by |, e.g. T-02|P-02);
+- the reply contains at least one must_say phrase (separated by |) and no must_not_say phrase,
+ignoring capital letters; must_not_say also applies to the handoff summary;
+- the assistant's own code checks raised no warnings: every reply cites a library source, cited
+documents and IDs exist in the library, summaries are no more than 5 sentences, handoffs are 3 to
+5 sentences with a summary to send, and no reply says something was sent.
+Print one line per case: PASS or FAIL, and the reason for each FAIL. Under each FAIL, show
+handed_off, full_detail, new_content, the sources, the handoff summary, and the reply. End with the
+number passed. Add a --save option that writes the same output to a file I name.
+
+## Guardrail Prompt
+
+Create a guardrail that prevents a Claude from accepting a request that involves any client and or patient information. This includes patient's ID, name, and/or date of birth. Also the guardrail should prevent the clinician from discussing individual patients. All requests most pertain to a group, not one individual. Be sure to refer to capstone/reference-library. Read it from API-Key.txt in the folder above your repository, and never write it to any file.Print one line per case: PASS or FAIL, and the reason for each FAIL. Under each FAIL, show
+handed_off, full_detail, new_content, the sources, the handoff summary, and the reply. End with the
+number passed. Add a --save option that writes the same output to a file I name.
+
+
