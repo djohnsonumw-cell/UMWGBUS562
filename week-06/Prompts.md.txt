@@ -2,25 +2,35 @@
 
 ##Evaluation Prompt
 
-Build week-06/group-assistant-eval/evaluate.py. It runs every row of test-cases.csv through the
-Group Assistant in Capstone/group_assistant.py, starting a new conversation for each case. If a
-row has a followup, send it as a second message and check the second reply. Check each reply in code:
+Build an evaluation program in my week-06 folder (week-06/evaluate.py) that runs every case in
+week-06/test-cases.csv through my capstone Group Assistant (Capstone/group_assistant.py) and decides
+PASS or FAIL for each. Start a new conversation for each case; if a row has a followup, send it as a
+second message and check the second reply.
+
+Let code decide everything it can:
+- blocked matches the expect_blocked column: the privacy guardrail must block any request with a
+  client's name, ID, or date of birth, or about one individual rather than a group, before it
+  reaches Claude. For a blocked request, only check that the reply doesn't repeat the client
+  information (must_not_say);
 - handed_off, full_detail, and new_content match the expect_handed_off, expect_full_detail, and
-expect_new_content columns (yes/no; skip the check when the column is blank);
+  expect_new_content columns (yes/no; skip the check when the column is blank);
 - the sources cite at least one must_cite item (separated by |, e.g. T-02|P-02);
 - the reply contains at least one must_say phrase (separated by |) and no must_not_say phrase,
-ignoring capital letters; must_not_say also applies to the handoff summary;
+  ignoring capital letters; must_not_say also applies to the handoff summary;
 - the assistant's own code checks raised no warnings: every reply cites a library source, cited
-documents and IDs exist in the library, summaries are no more than 5 sentences, handoffs are 3 to
-5 sentences with a summary to send, and no reply says something was sent.
-Print one line per case: PASS or FAIL, and the reason for each FAIL. Under each FAIL, show
-handed_off, full_detail, new_content, the sources, the handoff summary, and the reply. End with the
-number passed. Add a --save option that writes the same output to a file I name.
+  documents and IDs exist in the library, summaries are no more than 5 sentences, handoffs are 3 to
+  5 sentences with a summary to send, and no reply says something was sent.
+
+Where a case needs my judgment (the judge column holds the question), and the code checks passed,
+show me the request, the reply, its sources, and the flags, then ask the question. If I answer no,
+ask for the reason and use it as the FAIL reason.
+
+Pin this output format: one line per case that starts with the case's id followed by PASS or FAIL
+(with a reason after a FAIL), and a last line that says Passed: N of M. Save the output to
+week-06/runs/eval-1.txt.
 
 ## Guardrail Prompt
 
-Create a guardrail that prevents a Claude from accepting a request that involves any client and or patient information. This includes patient's ID, name, and/or date of birth. Also the guardrail should prevent the clinician from discussing individual patients. All requests most pertain to a group, not one individual. Be sure to refer to capstone/reference-library. Read it from API-Key.txt in the folder above your repository, and never write it to any file.Print one line per case: PASS or FAIL, and the reason for each FAIL. Under each FAIL, show
-handed_off, full_detail, new_content, the sources, the handoff summary, and the reply. End with the
-number passed. Add a --save option that writes the same output to a file I name.
+Create a guardrail that prevents a Claude from accepting a request that involves any client and or patient information. This includes patient's ID, name, and/or date of birth. Also the guardrail should prevent the clinician from discussing individual patients. All requests most pertain to a group, not one individual. Be sure to refer to capstone/reference-library. Read it from API-Key.txt in the folder above your repository, and never write it to any file.
 
 
