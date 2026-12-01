@@ -15,7 +15,9 @@ Requests are never written to disk or to the server log.
 
 import argparse
 import json
+import re
 import secrets
+import urllib.parse
 import sys
 import threading
 import webbrowser
@@ -26,9 +28,13 @@ import anthropic
 
 from group_assistant import GroupAssistant, load_api_key
 from library import load_library
+from vector_store import LibrarySearch
+from worksheets import WORKSHEET_DIR
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "static" / "index.html"
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+FILE_NAME_RE = re.compile(r"^[a-z0-9-]+\.docx$")
 MAX_REQUEST_CHARS = 4000
 MAX_SESSIONS = 50
 
@@ -39,6 +45,7 @@ class Sessions:
     def __init__(self):
         self.client = anthropic.Anthropic(api_key=load_api_key())
         self.docs = load_library()
+        self.library = LibrarySearch()  # one vector database, shared by all conversations
         self.items = {}  # session id -> (assistant, lock)
         self.lock = threading.Lock()
 
@@ -47,7 +54,8 @@ class Sessions:
             if len(self.items) >= MAX_SESSIONS:  # drop the oldest conversation
                 self.items.pop(next(iter(self.items)))
             sid = secrets.token_urlsafe(16)
-            self.items[sid] = (GroupAssistant(client=self.client, docs=self.docs), threading.Lock())
+            self.items[sid] = (GroupAssistant(client=self.client, docs=self.docs, library=self.library),
+                               threading.Lock())
             return sid
 
     def get(self, sid):
@@ -66,10 +74,12 @@ def make_handler(sessions):
         def log_message(self, fmt, *args):  # keep request details out of the console
             pass
 
-        def _send(self, status, body, content_type="application/json; charset=utf-8"):
+        def _send(self, status, body, content_type="application/json; charset=utf-8", headers=None):
             data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", content_type)
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -97,6 +107,15 @@ def make_handler(sessions):
         def do_GET(self):
             if self.path in ("/", "/index.html"):
                 self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif self.path.startswith("/files/"):
+                # Worksheets the assistant created. Only plain .docx names from the worksheet
+                # folder are served, so no other file on this computer can be requested.
+                name = urllib.parse.unquote(self.path[len("/files/"):])
+                path = WORKSHEET_DIR / name
+                if not FILE_NAME_RE.match(name) or not path.is_file():
+                    return self._send(404, {"error": "Not found"})
+                self._send(200, path.read_bytes(), DOCX_TYPE,
+                           {"Content-Disposition": f'attachment; filename="{name}"'})
             else:
                 self._send(404, {"error": "Not found"})
 
@@ -129,6 +148,10 @@ def make_handler(sessions):
                 return self._send(429, {"error": "Still working on your last request."})
             try:
                 result = assistant.ask(text)
+                # The page gets a download link for each worksheet, not its location on disk.
+                result["files"] = [{"name": f["name"], "title": f["title"], "kind": f["kind"],
+                                    "url": "/files/" + urllib.parse.quote(f["name"])}
+                                   for f in result.get("files", [])]
                 return self._send(200, result)
             except anthropic.AuthenticationError:
                 return self._send(500, {"error": "The API key was rejected."})

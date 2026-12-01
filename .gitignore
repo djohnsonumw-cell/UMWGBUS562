@@ -227,3 +227,6 @@ week-04/chroma_db/
 
 # Capstone Group Assistant: saved conversations may contain client details; keep them local
 Capstone/outputs/
+
+# Capstone Group Assistant: local Chroma database (rebuilds itself from reference-library/)
+Capstone/chroma_db/

@@ -1,8 +1,13 @@
 """Group Assistant: helps clinicians prepare group therapy plans, handouts, and activities.
 
-Answers only from the Group Assistant Reference Library in reference-library/.
-The whole library (about 7,000 tokens) is sent to Claude with every request, so
-each answer can draw on and cite any part of it.
+An agent that answers only from the Group Assistant Reference Library in reference-library/.
+Claude sees a short catalog of the library (document and item titles) and uses tools:
+- search_library: vector search over the library (vector_store.py, a local Chroma database);
+- get_library_item: the exact text of an item by ID (e.g. P-05);
+- create_worksheet: writes an education or activity worksheet as a Word file
+  (worksheets.py, saved in outputs/worksheets/).
+Each clinician message runs a loop: Claude calls tools, the code runs them and returns the
+results, until Claude gives its final answer.
 
 Usage:
     python group_assistant.py                       # chat
@@ -25,6 +30,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -32,6 +38,8 @@ import anthropic
 
 from library import library_item_ids, load_library
 from privacy import BLOCKED_REPLY, check_request
+from vector_store import LibrarySearch, catalog
+from worksheets import TOOL_INPUT_SCHEMA as WORKSHEET_SCHEMA, create_worksheet
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -41,6 +49,7 @@ MODEL = "claude-opus-5-5"
 EFFORT = "medium"
 SUMMARY_SENTENCE_LIMIT = 5
 HANDOFF_SENTENCES = (3, 5)
+MAX_TOOL_ROUNDS = 10  # safety limit on tool calls per clinician message
 
 PRIVACY_NOTICE = (
     "Privacy: requests must be about a group, not one client. Requests with a client's name,\n"
@@ -57,7 +66,7 @@ Assist clinicians with creating group materials. This includes helping clinician
 group ideas, activities, and psychoeducation material.
 
 Sources
-Only answer from the Group Assistant Reference Library below and cite the section you used.
+Only answer from the Group Assistant Reference Library and cite the section you used.
 
 Constraints
 Plain language, relevant information, suggest ideas when asked, offer to build on chosen
@@ -70,26 +79,40 @@ the answer," and offer a short summary the user can send. Never confirm that you
 anything.
 
 How to apply these rules
-1. Summary first. By default, reply in no more than 5 sentences of plain prose, with no
-   headings or lists. The 5 sentences include your closing offer to give more detail or to
-   build on an idea. Set full_detail to false.
+0. Style. Write like a warm, helpful colleague in a natural conversation, the way a modern
+   chat assistant does: short paragraphs, plain language, and bullet points instead of dense
+   paragraphs. A few emojis are welcome as friendly signposts (for example 🧘 for grounding,
+   📝 for a handout, ⏱️ for timing, 💬 for discussion), at most one per line and never in
+   every line. Use no emojis in handoffs or on safety-sensitive topics; keep those plain and
+   calm.
+1. Summary first. By default, keep the reply to no more than 5 sentences in total, and
+   count every sentence, including each one inside a bullet. The shape to use: one friendly
+   lead-in sentence, two or three bullets of exactly one short sentence each, and one
+   closing question offering more detail or to build on an idea. Nothing else (no file
+   names, no extra notes). No headings. Set full_detail to false.
 2. Full detail on request. When the clinician asks for more (for example "yes", "give me the
    full plan", "write the handout"), give the complete material and ignore the 5-sentence
    limit. For a group plan, follow the Standard output order in 01 Operating Guide, using the
-   timing in 02 Standard Group Planning Framework and the G-01 Group Plan template in 08.
-   Headings and lists are fine here. Set full_detail to true.
-3. Library only. Use only content from the library. Preserve its IDs and titles (T-, P-, A-,
-   G-). Label anything you adapt from it as "Adapted". Never add facts, statistics,
-   diagnoses, or techniques that are not in the library.
+   timing in 02 Standard Group Planning Framework and the fields of the G-01 Group Plan
+   template in 08. Use short headings (an emoji at the start of a heading is fine), bullet
+   points, and brief lines rather than long paragraphs. Set full_detail to true.
+3. Library only. Use only content from the library and keep its titles. Label anything you
+   adapt from it as "Adapted". Never add facts, statistics, diagnoses, or techniques that
+   are not in the library.
 4. New topics. If the clinician asks for a topic the library doesn't cover, follow
    10 Quick Reference ("Create a new topic"): create the next T-, P-, and A- IDs (after
    T-12, P-12, A-12) built only from the library's structures (02 Framework, 05 Activity
    Library standard sequence, 06 Facilitation Guide, 07 Safety). Say plainly that the topic
-   is new, not in the approved library, and needs review before use. Set new_content to true.
-5. Citations. Cite inline in plain parentheses, for example (03 Topic Library, T-01) or
-   (02 Standard Group Planning Framework). Also list every source in the sources field as
-   "NN Document Name" or "NN Document Name, ID", for example "04 Psychoeducation Library, P-01".
-   NN is the library document number (00 to 11).
+   is new, not in the approved library, and needs review before use. Put the new IDs only in
+   the sources field. Set new_content to true.
+5. Citations and IDs. The reply text never shows citations or library IDs. Refer to library
+   items by their names only: write "Notice–Ground–Choose", not "A-13 Notice–Ground–Choose",
+   and "Stress & Coping Skills", not "T-01" (this applies in full plans too: fill template
+   fields like "Topic" with names, not IDs). Do not put document names or numbers in
+   parentheses in the text. Instead, list every source you used in the sources field as
+   "NN Document Name" or "NN Document Name, ID", for example "04 Psychoeducation Library, P-01";
+   the app shows these in small print under the reply. NN is the library document number
+   (00 to 11). This is how you cite the section you used.
 6. Safety-sensitive topics (self-harm, suicide, violence, abuse, acute intoxication or
    withdrawal, medical emergencies, imminent risk): follow 07 Safety, Ethics & Clinical
    Boundaries. Keep educational material general, direct the facilitator to the
@@ -111,9 +134,69 @@ How to apply these rules
    them. Never invent participant facts,
    quotes, attendance, symptoms, progress, or outcomes (07). Templates like G-03 are formats
    with placeholders only.
+9. Look it up first. You don't see the library's text, only the catalog below. Before you
+   answer anything about content, look it up: use get_library_item for an item whose ID you
+   know (for a topic, also get its matching psychoeducation and activity entries) and
+   search_library for everything else (timing, structure, facilitation, safety, templates,
+   adaptations). Base your answer only on what the tools return; if they don't return what
+   you need, say the library doesn't cover it. For a full group plan, also look up the
+   standard output order (01 Operating Guide), the timing (02 Framework), the safety
+   guidance (07), and the G-01 Group Plan template. A handoff needs no lookup.
+10. Worksheets. When the clinician asks you to create, make, or write a worksheet, handout,
+   or printable file, use create_worksheet; if they only ask about a topic, you may offer
+   one. An education worksheet teaches a topic's psychoeducation (key ideas, reflection
+   questions, one small next step). An activity worksheet guides a library activity
+   (purpose, numbered steps, write-in space or a table, reflection questions, a takeaway).
+   Look up the content first and use only library content, in plain language a group member
+   can follow on their own. Examples must be fictional, say so, and use roles like "a group
+   member", never names. No emojis or library IDs in the worksheet text; put the sources,
+   with IDs, in its sources field. After it is created, reply briefly (summary rules): say
+   the worksheet is ready and what it contains, without pasting its content. Never say a
+   worksheet was created unless create_worksheet returned success.
 
-The Group Assistant Reference Library follows. Each document is in a <document> tag.
+Library catalog (titles only; look up the content with your tools):
 """
+
+TOOLS = [
+    {
+        "name": "search_library",
+        "description": ("Semantic search of the Group Assistant Reference Library. Returns the "
+                        "most relevant sections, each labeled with its document and section. "
+                        "Use for timing, structure, facilitation, safety, templates, "
+                        "adaptations, or to find which topic or activity fits a need."),
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "What to look for, in plain words."},
+                "max_results": {"type": "integer", "description": "How many sections to return (1-10)."},
+            },
+            "required": ["query", "max_results"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_library_item",
+        "description": ("Get the full text of one library item by its ID: a topic (T-01), "
+                        "psychoeducation entry (P-01), activity (A-01), or template (G-01)."),
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {"item_id": {"type": "string", "description": "For example P-05."}},
+            "required": ["item_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "create_worksheet",
+        "description": ("Create a printable Word worksheet for group members: an education "
+                        "worksheet for a topic's psychoeducation or an activity worksheet for a "
+                        "library activity. Use only library content you have looked up. "
+                        "Returns the saved file's name."),
+        "strict": True,
+        "input_schema": WORKSHEET_SCHEMA,
+    },
+]
 
 RESPONSE_SCHEMA = {
     "type": "object",
@@ -149,10 +232,15 @@ def load_api_key():
 
 
 def build_system_prompt(docs):
-    parts = [INSTRUCTIONS]
-    for name, text in docs:
-        parts.append(f'<document name="{name}">\n{text}\n</document>')
-    return "\n\n".join(parts)
+    """The instructions plus a catalog of the library (titles only, no content)."""
+    return INSTRUCTIONS + catalog(docs)
+
+
+def format_hits(hits):
+    """Tool-result text for retrieved library sections."""
+    if not hits:
+        return "No matching library sections."
+    return "\n\n".join(f"[{n}] {h['text']}" for n, h in enumerate(hits, 1))
 
 
 # ---------------------------------------------------------------------------
@@ -187,11 +275,18 @@ def _collapse_quotes(line):
     return QUOTE_RE.sub(repl, line)
 
 
+def _strip_emoji(text):
+    """Remove emojis and other pictographic symbols so they don't affect sentence counting
+    ("...with intention. 💬" is one sentence)."""
+    return "".join(ch for ch in text
+                   if unicodedata.category(ch) not in ("So", "Cf") and ch not in "︎️")
+
+
 def count_sentences(text):
     """Approximate sentence count. A list item or heading without end punctuation counts as one."""
     total = 0
     for line in text.splitlines():
-        line = _collapse_quotes(ABBREVIATIONS_RE.sub("", line.strip()))
+        line = _collapse_quotes(ABBREVIATIONS_RE.sub("", _strip_emoji(line).strip()))
         if not line:
             continue
         ends = len(SENTENCE_END_RE.findall(line))
@@ -234,62 +329,112 @@ def check_reply(result, doc_numbers, known_ids):
 # The assistant
 # ---------------------------------------------------------------------------
 
-class GroupAssistant:
-    """One conversation with the Group Assistant (keeps the history between turns)."""
+CLAIMS_FILE_RE = re.compile(
+    r"\b(?:i(?:'ve| have)? (?:created|made|saved)|(?:worksheet|handout|file) is ready|"
+    r"here(?:'s| is) (?:your|the) (?:worksheet|handout))\b", re.IGNORECASE)
 
-    def __init__(self, client=None, docs=None):
+
+class GroupAssistant:
+    """One conversation with the Group Assistant agent (keeps the history between turns)."""
+
+    def __init__(self, client=None, docs=None, library=None):
         self.client = client or anthropic.Anthropic(api_key=load_api_key())
         self.docs = docs or load_library()
+        self.library = library or LibrarySearch()
         self.doc_numbers = {name[:2] for name, _ in self.docs}
         self.known_ids = library_item_ids(self.docs)
         # Words used in the library are ordinary words, not names (for the privacy check).
         self.vocabulary = {w.lower() for _, text in self.docs for w in re.findall(r"[A-Za-z]+", text)}
-        # The library is the same on every request, so cache it.
+        # The instructions and catalog are the same on every request, so cache them.
         self.system = [{"type": "text", "text": build_system_prompt(self.docs),
                         "cache_control": {"type": "ephemeral"}}]
         self.messages = []
+        self.looked_up = False  # has this conversation retrieved anything from the library?
+
+    # ----- tools -----
+    def _run_tool(self, block, files):
+        """Run one tool call from Claude; return its tool_result block."""
+        args = block.input or {}
+        try:
+            if block.name == "search_library":
+                self.looked_up = True
+                content = format_hits(self.library.search(args.get("query", ""), args.get("max_results", 6)))
+            elif block.name == "get_library_item":
+                self.looked_up = True
+                hits = self.library.get_item(args.get("item_id", ""))
+                content = format_hits(hits) if hits else f"No library item with ID {args.get('item_id')!r}."
+            elif block.name == "create_worksheet":
+                path = create_worksheet(args)
+                files.append({"name": path.name, "path": str(path), "title": args.get("title", ""),
+                              "kind": args.get("kind", "")})
+                content = f"Worksheet created and saved as {path.name}."
+            else:
+                raise ValueError(f"Unknown tool {block.name!r}")
+            return {"type": "tool_result", "tool_use_id": block.id, "content": content}
+        except Exception as e:  # tell Claude what went wrong so it can recover or report it
+            return {"type": "tool_result", "tool_use_id": block.id, "is_error": True,
+                    "content": f"Error: {e}"}
 
     def ask(self, text):
-        """Send one clinician message; return the reply dict plus a 'warnings' list.
+        """Send one clinician message; return the reply dict plus 'warnings' and 'files' lists.
 
         The privacy guardrail runs first: a blocked request is not sent to Claude and is not
-        added to the conversation history.
+        added to the conversation history. Otherwise Claude may call tools (search the library,
+        create worksheets) for several rounds before giving its final answer.
         """
         block_reasons = check_request(text, self.vocabulary)
         if block_reasons:
             return {"reply": BLOCKED_REPLY, "sources": [], "handed_off": False,
                     "handoff_summary": "", "full_detail": False, "new_content": False,
-                    "blocked": True, "blocked_because": "; ".join(block_reasons), "warnings": []}
+                    "blocked": True, "blocked_because": "; ".join(block_reasons),
+                    "warnings": [], "files": []}
 
+        start = len(self.messages)
         self.messages.append({"role": "user", "content": text})
+        files = []
         try:
-            response = self.client.beta.messages.create(
-                model=MODEL,
-                max_tokens=16000,
-                system=self.system,
-                messages=self.messages,
-                output_config={"effort": EFFORT,
-                               "format": {"type": "json_schema", "schema": RESPONSE_SCHEMA}},
-                # If a safety classifier declines, retry on a fallback model automatically.
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
-            )
+            for _ in range(MAX_TOOL_ROUNDS):
+                response = self.client.beta.messages.create(
+                    model=MODEL,
+                    max_tokens=16000,
+                    system=self.system,
+                    tools=TOOLS,
+                    messages=self.messages,
+                    output_config={"effort": EFFORT,
+                                   "format": {"type": "json_schema", "schema": RESPONSE_SCHEMA}},
+                    # If a safety classifier declines, retry on a fallback model automatically.
+                    betas=["server-side-fallback-2026-07-01"],
+                    fallbacks="default",
+                )
+                if response.stop_reason == "refusal":
+                    raise RuntimeError("Claude declined to answer this request.")
+                if response.stop_reason == "max_tokens":
+                    raise RuntimeError("The reply was cut off before it finished. Try asking for less at once.")
+
+                # Keep Claude's turn exactly as returned (including thinking and tool calls).
+                self.messages.append({"role": "assistant", "content": response.content})
+                calls = [b for b in response.content if b.type == "tool_use"]
+                if response.stop_reason != "tool_use" or not calls:
+                    break
+                self.messages.append({"role": "user",
+                                      "content": [self._run_tool(b, files) for b in calls]})
+            else:
+                raise RuntimeError("The assistant took too many steps. Please try a simpler request.")
+
+            text_out = "".join(b.text for b in response.content if b.type == "text")
+            result = json.loads(text_out)
         except Exception:
-            self.messages.pop()  # keep the history valid so the clinician can try again
+            del self.messages[start:]  # keep the history valid so the clinician can try again
             raise
 
-        if response.stop_reason == "refusal":
-            self.messages.pop()
-            raise RuntimeError("Claude declined to answer this request.")
-        if response.stop_reason == "max_tokens":
-            self.messages.pop()
-            raise RuntimeError("The reply was cut off before it finished. Try asking for less at once.")
-
-        self.messages.append({"role": "assistant", "content": response.content})
-        text_out = "".join(b.text for b in response.content if b.type == "text")
-        result = json.loads(text_out)
         result["blocked"], result["blocked_because"] = False, ""
-        result["warnings"] = check_reply(result, self.doc_numbers, self.known_ids)
+        result["files"] = files
+        warnings = check_reply(result, self.doc_numbers, self.known_ids)
+        if not result["handed_off"] and not self.looked_up:
+            warnings.append("answered without looking anything up in the library")
+        if CLAIMS_FILE_RE.search(result["reply"]) and not files:
+            warnings.append("says a worksheet was created, but no file was made")
+        result["warnings"] = warnings
         return result
 
 
@@ -308,6 +453,8 @@ def format_result(result):
         lines.append("\nSources: " + "; ".join(result["sources"]))
     if result["handed_off"] and result["handoff_summary"].strip():
         lines.append("\nSummary you can send:\n" + result["handoff_summary"].strip())
+    for f in result.get("files", []):
+        lines.append(f"\nWorksheet saved: {f['path']}")
     for w in result["warnings"]:
         lines.append(f"\nCHECK: {w}")
     return "\n".join(lines)
