@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Group Assistant</title>
+<style>
+  :root {
+    --bg: #f6f7f5; --surface: #ffffff; --surface-2: #eef2ef; --text: #1d2521; --muted: #5d6b64;
+    --border: #d9e0dc; --accent: #2f6f5e; --accent-text: #ffffff; --accent-soft: #e3efe9;
+    --user: #2f6f5e; --user-text: #ffffff; --warn-bg: #fff6e0; --warn-border: #e8c77a; --warn-text: #6b4e00;
+    --block-bg: #fdecec; --block-border: #e6a3a3; --block-text: #7a1f1f; --note-bg: #eaf1fb;
+    --note-border: #9db9e3; --note-text: #1f3f6e; --shadow: 0 1px 2px rgba(0,0,0,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141917; --surface: #1c2320; --surface-2: #232c28; --text: #e6ece9; --muted: #9aa8a1;
+      --border: #303b36; --accent: #6cbfa6; --accent-text: #0f1a16; --accent-soft: #22342d;
+      --user: #3b8a74; --user-text: #ffffff; --warn-bg: #3a3018; --warn-border: #7d6626; --warn-text: #f3dc9b;
+      --block-bg: #3b1f1f; --block-border: #7d3b3b; --block-text: #f5c4c4; --note-bg: #1d2a3d;
+      --note-border: #3f5f8f; --note-text: #c3d6f5; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 12px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  .brand { flex: 1; min-width: 200px; }
+  .brand h1 { font-size: 1.15rem; margin: 0; }
+  .brand p { margin: 0; color: var(--muted); font-size: .85rem; }
+  button {
+    font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); padding: 7px 12px;
+  }
+  button:hover { background: var(--surface-2); }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button.primary:hover { filter: brightness(1.05); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .privacy {
+    background: var(--accent-soft); color: var(--text); font-size: .85rem;
+    padding: 8px 16px; border-bottom: 1px solid var(--border);
+  }
+  main { flex: 1; overflow-y: auto; }
+  .log { max-width: 860px; margin: 0 auto; padding: 20px 16px 8px; display: flex; flex-direction: column; gap: 16px; }
+  .empty { text-align: center; color: var(--muted); padding: 32px 8px 8px; }
+  .empty h2 { color: var(--text); font-size: 1.1rem; margin: 0 0 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+  .chips button { border-radius: 999px; font-size: .9rem; }
+  .msg-user {
+    align-self: flex-end; max-width: 80%; background: var(--user); color: var(--user-text);
+    padding: 10px 14px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .msg-bot {
+    align-self: stretch; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); overflow-wrap: anywhere;
+  }
+  .msg-bot h1, .msg-bot h2, .msg-bot h3, .msg-bot h4 { line-height: 1.3; margin: 1em 0 .4em; }
+  .msg-bot h1 { font-size: 1.25rem; } .msg-bot h2 { font-size: 1.1rem; } .msg-bot h3, .msg-bot h4 { font-size: 1rem; }
+  .msg-bot > .body > :first-child { margin-top: 0; }
+  .msg-bot p { margin: .5em 0; }
+  .msg-bot ul, .msg-bot ol { margin: .4em 0; padding-left: 1.4em; }
+  .msg-bot li.nested { margin-left: 1.2em; }
+  .box { border-radius: 10px; padding: 10px 12px; margin-top: 12px; font-size: .92rem; border: 1px solid; }
+  .box.note { background: var(--note-bg); border-color: var(--note-border); color: var(--note-text); }
+  .box.warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+  .box.block { background: var(--block-bg); border-color: var(--block-border); color: var(--block-text); }
+  .box.handoff { background: var(--surface-2); border-color: var(--border); color: var(--text); }
+  .box strong { display: block; margin-bottom: 2px; }
+  .sources { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: .8rem; color: var(--muted); }
+  .sources span.tag { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; color: var(--text); }
+  .actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .actions button { font-size: .82rem; padding: 4px 10px; }
+  .status { color: var(--muted); font-style: italic; display: flex; align-items: center; gap: 10px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1s infinite ease-in-out; }
+  @keyframes pulse { 0%,100% { opacity: .25; } 50% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
+  .error { color: var(--block-text); background: var(--block-bg); border: 1px solid var(--block-border); border-radius: 10px; padding: 10px 12px; }
+  footer { background: var(--surface); border-top: 1px solid var(--border); padding: 12px 16px; }
+  form { max-width: 860px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end; }
+  textarea {
+    flex: 1; resize: none; min-height: 46px; max-height: 200px; font: inherit; color: var(--text);
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px;
+  }
+  .hint { max-width: 860px; margin: 6px auto 0; font-size: .78rem; color: var(--muted); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  @media (max-width: 560px) { .msg-user { max-width: 92%; } header button { padding: 6px 10px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Group Assistant</h1>
+    <p>Group plans, handouts, and activities from the approved reference library</p>
+  </div>
+  <button id="download" type="button" title="Download this conversation as a Markdown file">Download</button>
+  <button id="reset" type="button">New conversation</button>
+</header>
+<div class="privacy" id="notice" role="note">
+  Privacy: requests must be about a group, not one client. Requests with a client's name, ID, or date
+  of birth, or about an individual, are blocked and never sent. Every reply is a draft for a clinician
+  to review before use.
+</div>
+
+<main id="main">
+  <div class="log" id="log" aria-live="polite">
+    <div class="empty" id="empty">
+      <h2>What would you like to prepare?</h2>
+      <p>Ask for a group idea, a full plan, psychoeducation, or an activity. You'll get a short
+        summary first; ask for more to get the full material.</p>
+      <div class="chips">
+        <button type="button">Plan a 45-minute stress group for my PHP group.</button>
+        <button type="button">I need psychoeducation on boundaries for my IOP group.</button>
+        <button type="button">Suggest an activity for practicing healthy communication.</button>
+        <button type="button">Give me a grounding activity that works for low literacy.</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <form id="form">
+    <label class="sr-only" for="input">Your request</label>
+    <textarea id="input" rows="1" maxlength="4000" placeholder="Describe what your group needs…"></textarea>
+    <button class="primary" id="send" type="submit">Send</button>
+  </form>
+  <div class="hint">Enter to send, Shift+Enter for a new line. Full group plans can take up to a minute.</div>
+</footer>
+
+<script>
+(() => {
+  const log = document.getElementById("log");
+  const main = document.getElementById("main");
+  const empty = document.getElementById("empty");
+  const form = document.getElementById("form");
+  const input = document.getElementById("input");
+  const send = document.getElementById("send");
+  let session = null;
+  let busy = false;
+  const transcript = [];  // for Download; blocked requests are stored redacted
+
+  // ---------- small, safe Markdown renderer (escapes all HTML first) ----------
+  const esc = s => s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const inline = s => esc(s)
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    // _italic_ only around real words, so worksheet blanks like "When ___ happens" stay as typed
+    .replace(/(^|[\s(])_(?![\s_])([^_\n]+?)_(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>");
+  function renderMarkdown(md) {
+    const out = [];
+    let list = null;  // "ul" | "ol"
+    let para = [];
+    const flushPara = () => { if (para.length) { out.push("<p>" + para.map(inline).join("<br>") + "</p>"); para = []; } };
+    const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+    for (const raw of md.replace(/\r/g, "").split("\n")) {
+      const line = raw.replace(/\s+$/, "");
+      let m;
+      if (!line.trim()) { flushPara(); closeList(); continue; }
+      if ((m = line.match(/^(#{1,4})\s+(.*)$/))) {
+        flushPara(); closeList();
+        const level = Math.min(m[1].length + 1, 4);  // # -> h2 ... keeps the page's h1 unique
+        out.push(`<h${level}>${inline(m[2])}</h${level}>`);
+        continue;
+      }
+      const ul = line.match(/^(\s*)[-*•]\s+(.*)$/);
+      const ol = line.match(/^(\s*)\d+[.)]\s+(.*)$/);
+      if (ul || ol) {
+        flushPara();
+        const kind = ul ? "ul" : "ol";
+        const [, indent, text] = ul || ol;
+        if (list !== kind && !(list && indent.length >= 2)) { closeList(); out.push(`<${kind}>`); list = kind; }
+        out.push(`<li${indent.length >= 2 ? ' class="nested"' : ""}>${inline(text)}</li>`);
+        continue;
+      }
+      closeList();
+      para.push(line.trim());
+    }
+    flushPara(); closeList();
+    return out.join("");
+  }
+
+  // ---------- helpers ----------
+  function el(tag, cls, html) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html !== undefined) e.innerHTML = html;
+    return e;
+  }
+  function scrollDown() { main.scrollTop = main.scrollHeight; }
+  async function copyText(text, button) {
+    try {
+      await navigator.clipboard.writeText(text);
+      const old = button.textContent; button.textContent = "Copied";
+      setTimeout(() => (button.textContent = old), 1500);
+    } catch { button.textContent = "Copy failed"; }
+  }
+  async function api(path, body) {
+    const res = await fetch(path, {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {}),
+    });
+    const data = await res.json().catch(() => ({error: "Unexpected response from the server."}));
+    if (!res.ok) throw new Error(data.error || `Request failed (${res.status}).`);
+    return data;
+  }
+  async function newSession() {
+    const data = await api(session ? "/api/reset" : "/api/session", {session});
+    session = data.session;
+  }
+
+  // ---------- rendering ----------
+  function addUser(text) {
+    empty.hidden = true;
+    log.appendChild(el("div", "msg-user")).textContent = text;
+    scrollDown();
+  }
+  function addBot(r) {
+    const card = el("div", "msg-bot");
+    card.appendChild(el("div", "body", renderMarkdown(r.reply || "")));
+    if (r.blocked) {
+      card.appendChild(el("div", "box block",
+        `<strong>Blocked: not sent to Claude</strong>Request ${esc(r.blocked_because)}.`));
+    }
+    if (r.new_content) {
+      card.appendChild(el("div", "box note",
+        "<strong>New content</strong>This includes content that is not in the approved library. Review before use."));
+    }
+    if (r.handed_off && r.handoff_summary) {
+      const box = el("div", "box handoff", "<strong>Summary you can send</strong>");
+      box.appendChild(el("div", "", esc(r.handoff_summary)));
+      const b = el("button", "", "Copy summary"); b.type = "button"; b.style.marginTop = "8px";
+      b.onclick = () => copyText(r.handoff_summary, b);
+      box.appendChild(b);
+      card.appendChild(box);
+    }
+    (r.warnings || []).forEach(w =>
+      card.appendChild(el("div", "box warn", `<strong>Check</strong>${esc(w)}`)));
+    if (r.sources && r.sources.length) {
+      const s = el("div", "sources", "<span>Sources:</span>");
+      r.sources.forEach(src => s.appendChild(el("span", "tag", esc(src))));
+      card.appendChild(s);
+    }
+    if (!r.blocked) {
+      const actions = el("div", "actions");
+      const copy = el("button", "", "Copy reply"); copy.type = "button";
+      copy.onclick = () => copyText(r.reply, copy);
+      actions.appendChild(copy);
+      card.appendChild(actions);
+    }
+    log.appendChild(card);
+    scrollDown();
+  }
+  function addError(message) {
+    log.appendChild(el("div", "error", esc(message)));
+    scrollDown();
+  }
+
+  // ---------- sending ----------
+  async function ask(text) {
+    if (busy || !text.trim()) return;
+    busy = true; send.disabled = true;
+    addUser(text);
+    const status = el("div", "status", '<span class="dot"></span><span>Working on it…</span>');
+    log.appendChild(status); scrollDown();
+    try {
+      if (!session) await newSession();
+      const r = await api("/api/ask", {session, text});
+      status.remove();
+      addBot(r);
+      transcript.push({
+        question: r.blocked ? "[Request not saved: it was blocked for containing client information.]" : text,
+        result: r,
+      });
+    } catch (e) {
+      status.remove();
+      addError(e.message);
+      if (/expired/i.test(e.message)) session = null;
+    } finally {
+      busy = false; send.disabled = false; input.focus();
+    }
+  }
+
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    const text = input.value;
+    input.value = ""; autosize();
+    ask(text);
+  });
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+  });
+  function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
+  input.addEventListener("input", autosize);
+  document.querySelectorAll(".chips button").forEach(b => b.addEventListener("click", () => ask(b.textContent)));
+
+  document.getElementById("reset").addEventListener("click", async () => {
+    if (busy) return;
+    if (transcript.length && !confirm("Start a new conversation? The current one will be cleared.")) return;
+    try { await newSession(); } catch (e) { addError(e.message); return; }
+    transcript.length = 0;
+    log.querySelectorAll(".msg-user, .msg-bot, .error").forEach(n => n.remove());
+    empty.hidden = false; input.focus();
+  });
+
+  document.getElementById("download").addEventListener("click", () => {
+    if (!transcript.length) { alert("There's nothing to download yet."); return; }
+    const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
+    let md = `# Group Assistant session, ${stamp}\n\n_Draft for clinician review before use._\n\n`;
+    for (const {question, result: r} of transcript) {
+      md += `## Clinician\n\n${question}\n\n## Group Assistant\n\n${r.reply}\n\n`;
+      if (r.blocked) md += `BLOCKED (not sent to Claude): request ${r.blocked_because}.\n\n`;
+      if (r.new_content) md += "NOTE: This includes NEW content that is not in the approved library. Review before use.\n\n";
+      if (r.sources && r.sources.length) md += `Sources: ${r.sources.join("; ")}\n\n`;
+      if (r.handed_off && r.handoff_summary) md += `Summary you can send:\n${r.handoff_summary}\n\n`;
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([md], {type: "text/markdown"}));
+    a.download = `group-assistant-${stamp.replace(/[: ]/g, "-")}.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+
+  input.focus();
+})();
+</script>
+</body>
+</html>
