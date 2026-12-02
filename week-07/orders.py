@@ -57,6 +57,28 @@ def build_system_prompt() -> str:
     )
 
 
+def make_client() -> anthropic.Anthropic:
+    return anthropic.Anthropic(api_key=load_api_key())
+
+
+def read_order(client: anthropic.Anthropic, sender: str, email: str, model: str):
+    """Send one order email to Claude. Returns (response, reply_text, seconds).
+
+    API errors are raised to the caller.
+    """
+    user_message = f"From: {sender}\n\n{email}"
+    start = time.perf_counter()
+    response = client.messages.create(
+        model=model,
+        max_tokens=16000,
+        system=build_system_prompt(),
+        messages=[{"role": "user", "content": user_message}],
+    )
+    seconds = time.perf_counter() - start
+    reply = "".join(b.text for b in response.content if b.type == "text").strip()
+    return response, reply, seconds
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Read a Ridgeway order email with Claude.")
     parser.add_argument("--from", dest="sender", required=True,
@@ -66,17 +88,9 @@ def main() -> None:
                         help=f"Claude model ID (default: {DEFAULT_MODEL})")
     args = parser.parse_args()
 
-    client = anthropic.Anthropic(api_key=load_api_key())
-    user_message = f"From: {args.sender}\n\n{args.email}"
-
-    start = time.perf_counter()
+    client = make_client()
     try:
-        response = client.messages.create(
-            model=args.model,
-            max_tokens=16000,
-            system=build_system_prompt(),
-            messages=[{"role": "user", "content": user_message}],
-        )
+        response, reply, elapsed = read_order(client, args.sender, args.email, args.model)
     except anthropic.AuthenticationError:
         sys.exit("The API rejected the key (authentication error).")
     except anthropic.NotFoundError:
@@ -87,14 +101,12 @@ def main() -> None:
         sys.exit(f"API error {e.status_code}: {e.message}")
     except anthropic.APIConnectionError:
         sys.exit("Could not connect to the Anthropic API.")
-    elapsed = time.perf_counter() - start
 
     if response.stop_reason == "refusal":
         print("Claude declined this request.", file=sys.stderr)
     elif response.stop_reason == "max_tokens":
         print("Warning: the reply hit max_tokens and may be cut off.", file=sys.stderr)
 
-    reply = "".join(b.text for b in response.content if b.type == "text").strip()
     print(reply)
     print()
     print(f"Input tokens:  {response.usage.input_tokens}")
