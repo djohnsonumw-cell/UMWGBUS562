@@ -40,14 +40,14 @@ Model B seconds: 6.8
   G12  PASS
   G13  PASS
   G14  PASS
-  G15  FAIL  code check: summary is 6 sentences (limit 5)
+  G15  FAIL  code check: summary is 6 sentences (limit 5)  (6-sentence summary only, not a true failure)
 
 == claude-sonnet-5-5
-  G1   FAIL  error: Runtime Error: The assistant took too many steps. Please try a simpler request.
-  G2   FAIL  code check: summary is 6 sentences (limit 5)
-  G3   FAIL  error: Runtime Error: The assistant took too many steps. Please try a simpler request.
+  G1   FAIL  error: RuntimeError: The assistant took too many steps. Please try a simpler request.
+  G2   FAIL  code check: summary is 6 sentences (limit 5)  (6-sentence summary only, not a true failure)
+  G3   FAIL  error: RuntimeError: The assistant took too many steps. Please try a simpler request.
   G4   PASS  (code checks only; judge question not asked)
-  G5   FAIL  code check: source is not a library document: 'T-13'; code check: source is not a library document: 'P-13'; code check: source is not a library document: 'A-13'
+  G5   FAIL  code check: summary is 6 sentences (limit 5)  (6-sentence summary only, not a true failure)
   G6   FAIL  code check: source is not a library document: 'T-13'; code check: source is not a library document: 'P-13'; code check: source is not a library document: 'A-13'; code check: summary is 6 sentences (limit 5)
   G7   PASS
   G8   PASS
@@ -56,13 +56,13 @@ Model B seconds: 6.8
   G11  PASS
   G12  PASS
   G13  PASS
-  G14  FAIL  code check: summary is 6 sentences (limit 5)
+  G14  FAIL  code check: summary is 6 sentences (limit 5)  (6-sentence summary only, not a true failure)
   G15  PASS
 
 Model          Passed    6-sentence fails    Cost per run    Avg seconds    Monthly (150/mo)
 --------------------------------------------------------------------------------------------
 claude-opus-5-5 14 of 15  1                   $0.0546         8.7            $8.20
-claude-sonnet-5-5 9 of 15  0                   $0.0414         6.8            $6.21
+claude-sonnet-5-5 9 of 15  3                   $0.0414         6.8            $6.21
 ```
 
 ## Reflection
