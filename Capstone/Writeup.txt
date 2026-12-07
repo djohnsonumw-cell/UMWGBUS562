@@ -1,0 +1,25 @@
+## What I Built
+A few sentences on your tool and how it changed as you built it.
+
+## Why This Approach
+Techniques: list the course techniques your tool uses, from the five above, then say why the job needs each.
+Human oversight: start with Draft-only, Approval required, or Automated (how much your tool does before a person checks it), then say why that's the right level for this job.
+
+## Business Case
+Who uses it: the person or role who would use your tool, and how often.
+Problem: what this costs them today, in time, money, or mistakes.
+Model: the model you'd run it on.
+Prices used: that model's price in dollars per million input tokens and per million output tokens.
+Cost per run: in dollars, worked out from the tokens in your run log for that model and the prices above.
+Monthly volume: how many requests a month you expect, as a number.
+Monthly cost: in dollars, cost per run times monthly volume.
+
+## Example Run
+Paste one real run from your tool, or a screenshot of it. Don't summarize or edit it.
+
+## Reflection
+Failed run: the timestamp, from your run log, of a run where your tool got something wrong.
+What went wrong: what was wrong with that result, and why it happened.
+How I fixed it: what you changed.
+Fixed run: the timestamp of a later run of the same request, after your fix.
+
