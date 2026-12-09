@@ -26,7 +26,7 @@ from pathlib import Path
 
 import anthropic
 
-from group_assistant import GroupAssistant, load_api_key
+from group_assistant import RUN_LOG, GroupAssistant, load_api_key
 from library import load_library
 from vector_store import LibrarySearch
 from worksheets import WORKSHEET_DIR
@@ -54,7 +54,8 @@ class Sessions:
             if len(self.items) >= MAX_SESSIONS:  # drop the oldest conversation
                 self.items.pop(next(iter(self.items)))
             sid = secrets.token_urlsafe(16)
-            self.items[sid] = (GroupAssistant(client=self.client, docs=self.docs, library=self.library),
+            self.items[sid] = (GroupAssistant(client=self.client, docs=self.docs, library=self.library,
+                                           run_log=RUN_LOG),
                                threading.Lock())
             return sid
 

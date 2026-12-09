@@ -48,3 +48,5 @@ Or ask one question:
 ```
 
 Press Ctrl+C to stop. The first run takes longer: it builds the library search database and downloads Chroma's search model (about 80 MB). Worksheets it creates are saved in `Capstone\outputs\worksheets\`.
+
+Every request from the web page or the terminal chat is added to the run log, `Capstone\runs\run-log.jsonl`: one line per request with the time, request, reply, sources, seconds, and token counts. Blocked requests are logged without their text, so client details are never saved.

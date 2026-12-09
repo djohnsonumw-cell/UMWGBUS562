@@ -29,7 +29,9 @@ import argparse
 import json
 import os
 import re
+import secrets
 import sys
+import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +46,9 @@ from worksheets import TOOL_INPUT_SCHEMA as WORKSHEET_SCHEMA, create_worksheet
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 KEY_FILES = [REPO.parent / "API Key.txt", REPO.parent / "API-Key.txt"]
+
+# Run log: one JSON line per clinician request from the web page or the terminal chat.
+RUN_LOG = HERE / "runs" / "run-log.jsonl"
 
 MODEL = "claude-opus-5-5"
 EFFORT = "medium"
@@ -337,8 +342,12 @@ CLAIMS_FILE_RE = re.compile(
 class GroupAssistant:
     """One conversation with the Group Assistant agent (keeps the history between turns)."""
 
-    def __init__(self, client=None, docs=None, library=None):
+    def __init__(self, client=None, docs=None, library=None, run_log=None):
         self.client = client or anthropic.Anthropic(api_key=load_api_key())
+        # Where to log each request (None = don't log). The web page and chat pass RUN_LOG.
+        self.run_log = Path(run_log) if run_log else None
+        self.conversation_id = secrets.token_hex(4)  # groups the turns of one conversation
+        self.turn = 0
         self.docs = docs or load_library()
         self.library = library or LibrarySearch()
         self.doc_numbers = {name[:2] for name, _ in self.docs}
@@ -382,12 +391,20 @@ class GroupAssistant:
         added to the conversation history. Otherwise Claude may call tools (search the library,
         create worksheets) for several rounds before giving its final answer.
         """
+        self.turn += 1
+        started = time.perf_counter()
+        usage = {"input_tokens": 0, "output_tokens": 0,
+                 "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+        served_by = set()
+
         block_reasons = check_request(text, self.vocabulary)
         if block_reasons:
-            return {"reply": BLOCKED_REPLY, "sources": [], "handed_off": False,
-                    "handoff_summary": "", "full_detail": False, "new_content": False,
-                    "blocked": True, "blocked_because": "; ".join(block_reasons),
-                    "warnings": [], "files": []}
+            result = {"reply": BLOCKED_REPLY, "sources": [], "handed_off": False,
+                      "handoff_summary": "", "full_detail": False, "new_content": False,
+                      "blocked": True, "blocked_because": "; ".join(block_reasons),
+                      "warnings": [], "files": []}
+            self._log_run(text, result, usage, served_by, started)
+            return result
 
         start = len(self.messages)
         self.messages.append({"role": "user", "content": text})
@@ -406,6 +423,9 @@ class GroupAssistant:
                     betas=["server-side-fallback-2026-07-01"],
                     fallbacks="default",
                 )
+                for field in usage:
+                    usage[field] += getattr(response.usage, field, 0) or 0
+                served_by.add(response.model)
                 if response.stop_reason == "refusal":
                     raise RuntimeError("Claude declined to answer this request.")
                 if response.stop_reason == "max_tokens":
@@ -423,8 +443,10 @@ class GroupAssistant:
 
             text_out = "".join(b.text for b in response.content if b.type == "text")
             result = json.loads(text_out)
-        except Exception:
+        except Exception as e:
             del self.messages[start:]  # keep the history valid so the clinician can try again
+            self._log_run(text, None, usage, served_by, started,
+                          error=f"{type(e).__name__}: {' '.join(str(e).split())}")
             raise
 
         result["blocked"], result["blocked_because"] = False, ""
@@ -435,7 +457,59 @@ class GroupAssistant:
         if CLAIMS_FILE_RE.search(result["reply"]) and not files:
             warnings.append("says a worksheet was created, but no file was made")
         result["warnings"] = warnings
+        self._log_run(text, result, usage, served_by, started)
         return result
+
+    # ----- run log -----
+    def _log_run(self, text, result, usage, served_by, started, error=None):
+        """Append one JSON line about this request to the run log (if logging is on).
+
+        A blocked request may contain client information, so its text is never saved,
+        only the reason it was blocked.
+        """
+        if not self.run_log:
+            return
+        blocked = bool(result and result.get("blocked"))
+        if error:
+            status = "error"
+        elif blocked:
+            status = "blocked"
+        elif result["warnings"]:
+            status = "warning"
+        else:
+            status = "ok"
+        record = {
+            "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "conversation": self.conversation_id,
+            "turn": self.turn,
+            "model": MODEL,
+            "status": status,
+            "request": "(blocked: not saved)" if blocked else text,
+            "seconds": round(time.perf_counter() - started, 3),
+            **usage,
+        }
+        if len(served_by - {MODEL}) > 0:
+            record["served_by"] = sorted(served_by)  # the server-side fallback answered
+        if error:
+            record["error"] = error
+        elif blocked:
+            record["blocked_because"] = result["blocked_because"]
+        else:
+            record.update(
+                reply=result["reply"],
+                sources=result.get("sources", []),
+                handed_off=result.get("handed_off", False),
+                full_detail=result.get("full_detail", False),
+                new_content=result.get("new_content", False),
+                files=[f["name"] for f in result.get("files", [])],
+                warnings=result["warnings"],
+            )
+        try:
+            self.run_log.parent.mkdir(parents=True, exist_ok=True)
+            with self.run_log.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError as e:  # never let logging break a reply
+            print(f"(could not write the run log: {e})", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -507,7 +581,7 @@ def main():
     except AttributeError:
         pass
 
-    assistant = GroupAssistant()
+    assistant = GroupAssistant(run_log=RUN_LOG)
     print(PRIVACY_NOTICE)
 
     if args.ask:
