@@ -16,7 +16,7 @@ Monthly volume: 150
 Monthly cost: $8.19 ($0.0546 × 150)
 
 ## Example Run
-See attached screenshot in Canvas. 
+See attached screenshot in Canvas and GitHub.  
 
 put it into a printable worksheet
 Your printable worksheet for the Small Step Routine Plan is ready as a Word document.
